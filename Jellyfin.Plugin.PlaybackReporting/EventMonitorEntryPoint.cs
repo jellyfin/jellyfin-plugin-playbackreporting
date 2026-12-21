@@ -60,6 +60,11 @@ namespace Jellyfin.Plugin.PlaybackReporting
 
         private void SessionManager_PlaybackProgress(object? sender, PlaybackProgressEventArgs e)
         {
+            if (e.Users.Count == 0)
+            {
+                return;
+            }
+            
             string key = e.DeviceId + "-" + e.Users[0].Id.ToString("N") + "-" + e.Item?.Id.ToString("N");
             if (playback_trackers != null && playback_trackers.ContainsKey(key))
             {
@@ -96,6 +101,11 @@ namespace Jellyfin.Plugin.PlaybackReporting
 
         private void SessionManager_PlaybackStop(object? sender, PlaybackStopEventArgs e)
         {
+            if (e.Users.Count == 0)
+            {
+                return;
+            }
+            
             string key = e.DeviceId + "-" + e.Users[0].Id.ToString("N") + "-" + e.Item?.Id.ToString("N");
             if (playback_trackers != null && playback_trackers.ContainsKey(key))
             {
