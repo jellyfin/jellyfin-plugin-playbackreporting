@@ -19,14 +19,19 @@ import {
     clock,
     div,
     el,
+    empty,
     field,
     localDate,
+    nfmt,
+    duration,
+    report,
     select,
     tabs,
     text,
     zoneParams
 } from './configurationpage?name=report_ui.js';
 import { renderUsers, users } from './configurationpage?name=report_users.js';
+import { groups, donut, histogram, playback, usage } from './configurationpage?name=report_charts.js';
 
 function setup(root, index) {
     const date = el('input', '');
@@ -38,7 +43,25 @@ function setup(root, index) {
     // PlayActivity returns one point per calendar day. Keep the daily picker bounded.
     if (index !== 1) weekOptions.push([-1, 'All']);
     const weeks = select('Weeks', weekOptions, 4);
+    const type = select(
+        'Show',
+        [
+            ['count', 'Plays'],
+            ['time', 'Watch time']
+        ],
+        'count'
+    );
+    const group = select(
+        'Group by',
+        groups.map((a, n) => [n, a[1]]),
+        0
+    );
     const filters = div('ar-controls', field('End date', date), field('Weeks', weeks));
+    if (index === 1) filters.append(field('Show', type));
+    if (index === 2) filters.append(field('Group by', group));
+    const media = div('ar-types');
+    media.setAttribute('role', 'group');
+    media.setAttribute('aria-label', 'Media type');
     const today = button('ar-today', 'Today', () => {
         date.value = localDate();
         date.dispatchEvent(new Event('change', { bubbles: true }));
@@ -50,9 +73,9 @@ function setup(root, index) {
     const notice = div('ar-error');
     notice.setAttribute('role', 'alert');
     const bar = div('ar-bar', el('h2', '', tabs[index][2]), div('ar-actions', today, refresh));
-    const top = div('ar-top', bar, status, filters);
+    const top = div('ar-top', bar, status, filters, media);
     root.replaceChildren(top, notice, body);
-    return { date, weeks, today, status, refresh, body, notice, top };
+    return { date, weeks, type, group, media, today, status, refresh, body, notice, top };
 }
 export default function Reports(view, params) {
     const name = params.name;
@@ -67,13 +90,35 @@ export default function Reports(view, params) {
     root.classList.add('ar-reports');
     root.dataset.report = name;
     const ui = setup(root, index);
+    const state = { open: new Set(), reload: () => load(true) };
     let visible = false;
     let following = true;
     let busy = false;
     let timer;
     let epoch = 0;
+    let cached = '';
     let fresh = '';
+    let lastTypes = '';
+    let typesAt = 0;
     const relevant = () => visible && view.isConnected && !document.hidden && !view.classList.contains('hide');
+    const header = document.querySelector('.dashboard-appBar');
+    const updateHeader = () => root.style.setProperty('--ar-top', `${header?.offsetHeight || 0}px`);
+    const observer = header && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateHeader) : null;
+    function updateTypes(types) {
+        const sig = JSON.stringify(types);
+        if (sig === lastTypes) return;
+        const disabled = new Set([...ui.media.querySelectorAll('input:not(:checked)')].map((n) => n.value));
+        lastTypes = sig;
+        ui.media.replaceChildren(
+            ...types.map((type) => {
+                const item = el('input', '');
+                item.type = 'checkbox';
+                item.value = type;
+                item.checked = !disabled.has(type);
+                return el('label', '', item, text('', type));
+            })
+        );
+    }
     async function load(force = false) {
         if (!view.isConnected || view.classList.contains('hide')) {
             hide();
@@ -86,6 +131,8 @@ export default function Reports(view, params) {
         const today = localDate();
         if (following && ui.date.value !== today) {
             ui.date.value = today;
+            delete state.day;
+            state.open.clear();
         }
         const endDate = ui.date.value;
         ui.today.hidden = following;
@@ -102,9 +149,48 @@ export default function Reports(view, params) {
         busy = true;
         ui.refresh.setAttribute('aria-busy', 'true');
         try {
-            const data = await users(q, following);
+            const filtered = index === 1 || index === 3 || index === 4;
+            if (filtered && Date.now() - typesAt >= 25000) {
+                const types = await report('type_filter_list');
+                if (!current()) return;
+                updateTypes(types);
+                typesAt = Date.now();
+            }
+            const filter = [...ui.media.querySelectorAll('input:checked')].map((n) => n.value).join(',');
+            if (filtered) q.filter = filter;
+            const group = Number(ui.group.value),
+                dataType = ui.type.value;
+            let raw;
+            if (filtered && !filter) raw = null;
+            else if (index === 0) raw = await users(q, following);
+            else if (index === 1) raw = await report('PlayActivity', { ...q, dataType });
+            else if (index === 2) raw = await report(groups[group][0], q);
+            else if (index === 3) raw = await report('HourlyReport', q);
+            else raw = await report('DurationHistogramReport', q);
             if (!current()) return;
-            ui.body.replaceChildren(renderUsers(data, following));
+            const sig = index === 0 ? null : JSON.stringify([q, group, dataType, raw]);
+            if (index === 0 || sig !== cached || force || (index === 1 && state.open.size)) {
+                let content;
+                if (!raw) content = empty(lastTypes === '[]' ? 'No recorded media types.' : 'Select a media type.');
+                else if (index === 0) content = renderUsers(raw, following);
+                else if (index === 1) content = playback(raw, dataType === 'time', state, filter, relevant);
+                else if (index === 2)
+                    content = div(
+                        'ar-columns2',
+                        donut('Plays', raw, 'count', nfmt),
+                        donut('Watch time', raw, 'time', duration)
+                    );
+                else if (index === 3) content = usage(raw, state);
+                else content = histogram(raw, state);
+                // Keep keyboard focus on the same chart control across refreshes.
+                const selector = 'button, select, summary';
+                const focused = ui.body.contains(document.activeElement)
+                    ? [...ui.body.querySelectorAll(selector)].indexOf(document.activeElement)
+                    : -1;
+                ui.body.replaceChildren(content);
+                cached = sig;
+                if (focused >= 0) ui.body.querySelectorAll(selector)[focused]?.focus({ preventScroll: true });
+            }
             fresh = clock.format(new Date());
             ui.status.textContent = `Updated ${fresh}` + (following ? ' · every 30s' : '');
             ui.status.classList.toggle('ar-live', following);
@@ -141,6 +227,9 @@ export default function Reports(view, params) {
     }
     ui.top.addEventListener('change', (e) => {
         if (e.target === ui.date) following = ui.date.value === localDate();
+        state.open.clear();
+        delete state.day;
+        cached = '';
         fresh = '';
         delete root.dataset.updated;
         ui.body.replaceChildren();
@@ -151,12 +240,15 @@ export default function Reports(view, params) {
     });
     ui.refresh.addEventListener('click', () => {
         if (!busy) {
+            typesAt = 0;
             load(true);
         }
     });
     view.addEventListener('viewshow', () => {
         window.LibraryMenu.setTabs(index === 0 ? 'user_report' : 'playback_reporting', index, nav);
         visible = true;
+        updateHeader();
+        if (header) observer?.observe(header);
         document.addEventListener('visibilitychange', resume);
         window.addEventListener('pageshow', resume);
         window.addEventListener('pagehide', cancel);
@@ -165,6 +257,7 @@ export default function Reports(view, params) {
     function hide() {
         visible = false;
         cancel();
+        observer?.disconnect();
         document.removeEventListener('visibilitychange', resume);
         window.removeEventListener('pageshow', resume);
         window.removeEventListener('pagehide', cancel);

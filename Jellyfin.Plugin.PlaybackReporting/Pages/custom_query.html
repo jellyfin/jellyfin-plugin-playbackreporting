@@ -3,7 +3,7 @@
 	 data-controller="__plugin/custom_query.js">
 
 	<div data-role="content">
-		<div class="content-primary" style="overflow-x: scroll;">
+		<div class="content-primary" style="overflow-wrap:anywhere;">
 			<h2>Custom Query Report</h2>
 
 			<div class="inputContainer"> 
@@ -33,7 +33,7 @@ LIMIT 10
 			<h3>Query Result</h3>
 			<div id="query_result_message"> </div>
 
-			<div id="table_area_div">
+			<div id="table_area_div" style="max-width:100%;overflow-x:auto;" tabindex="0" role="region" aria-label="Query result">
 				<table cellpadding="6" id="custom_query_table" style="width:100%;">
 					<tbody class="resultBody" id="custom_query_results"></tbody>
 				</table>

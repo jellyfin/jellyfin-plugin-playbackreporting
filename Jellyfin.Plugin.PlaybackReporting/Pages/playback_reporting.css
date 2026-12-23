@@ -343,6 +343,193 @@
     grid-template-columns: 0.85fr 1.3fr;
     gap: 10px;
 }
+.ar-reports .ar-plot {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 200px auto;
+    gap: 9px;
+    color: var(--ar-soft);
+    font-size: 12px;
+    line-height: 1.2;
+    direction: ltr;
+}
+.ar-reports .ar-axis {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: right;
+    max-width: 66px;
+}
+.ar-reports .ar-columns {
+    display: flex;
+    gap: 0;
+    background: linear-gradient(var(--ar-line), var(--ar-line)) left center/100% 1px no-repeat;
+    border-block: 1px solid var(--ar-line);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.ar-reports .ar-col {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+    flex: 1 1 0;
+}
+.ar-reports .ar-col > span {
+    display: block;
+    width: 78%;
+    max-width: 40px;
+    min-height: 2px;
+}
+.ar-reports .ar-col > span:last-child {
+    border-radius: 2px 2px 0 0;
+}
+.ar-reports .ar-selected {
+    background: rgba(71, 208, 242, 0.12);
+    outline: 1px solid var(--ar-aqua);
+    outline-offset: 0;
+}
+.ar-reports .ar-x {
+    grid-column: 2;
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+}
+.ar-reports .ar-readout {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px auto;
+    align-items: center;
+    gap: 6px;
+    margin-top: 20px;
+}
+.ar-reports .ar-readout select {
+    height: 44px;
+    padding: 6px;
+}
+.ar-reports .ar-output {
+    text-align: right;
+    min-width: 48px;
+    color: var(--ar-aqua);
+    font-size: 16px;
+}
+.ar-reports .ar-legend {
+    margin-top: 18px;
+}
+.ar-reports .ar-legend > .ar-dim {
+    display: block;
+    margin-bottom: 8px;
+}
+.ar-reports .ar-line,
+.ar-reports button.ar-person-line {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 12px minmax(0, 1fr) auto;
+    gap: 10px;
+    font-size: 15px;
+    min-height: 44px;
+    padding: 8px 0;
+    line-height: 1.35;
+}
+.ar-reports .ar-line + .ar-line {
+    border-top: 1px solid var(--ar-line);
+}
+.ar-reports button.ar-person-line {
+    grid-template-columns: 12px minmax(0, 1fr) auto 20px;
+    background: none;
+    border: none;
+    border-radius: 0;
+    border-top: 1px solid var(--ar-line);
+    width: 100%;
+    height: auto;
+    text-align: left;
+}
+.ar-reports .ar-dot {
+    display: inline-block;
+    border-radius: 3px;
+    width: 11px;
+    height: 11px;
+}
+.ar-reports .ar-sign {
+    color: var(--ar-aqua);
+    font-size: 20px;
+    text-align: center;
+}
+.ar-reports .ar-details {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.ar-reports .ar-play {
+    border-radius: 10px;
+    padding: 12px;
+    background: var(--ar-field);
+}
+.ar-reports .ar-ring {
+    width: min(212px, 85%);
+    aspect-ratio: 1/1;
+    display: grid;
+    place-items: center;
+    border-radius: 100%;
+    margin: 12px auto 22px;
+}
+.ar-reports .ar-hole {
+    background: var(--ar-card);
+    height: 69%;
+    width: 69%;
+    border-radius: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    gap: 2px;
+    padding: 10px;
+}
+.ar-reports .ar-hole strong {
+    font-size: 19px;
+}
+.ar-reports .ar-heat {
+    display: grid;
+    grid-template-columns: 48px repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    align-items: center;
+    direction: ltr;
+}
+.ar-reports .ar-heat > span {
+    color: var(--ar-soft);
+    font-size: 12px;
+    text-align: center;
+}
+.ar-reports .ar-heat > span:nth-child(8n + 1) {
+    text-align: left;
+}
+.ar-reports .ar-heat-header {
+    position: sticky;
+    top: var(--ar-top, 96px);
+    z-index: 2;
+    background: var(--ar-card);
+    padding: 6px 0;
+}
+.ar-reports .ar-heat-value {
+    font-weight: 500;
+    margin-bottom: 12px;
+    background: var(--ar-field);
+    padding: 10px;
+    border-radius: 10px;
+    text-align: center;
+    color: var(--ar-aqua);
+}
+.ar-reports button.ar-bin {
+    border: 0;
+    background: var(--ar-line);
+    padding: 0;
+    width: 100%;
+    height: 36px;
+    border-radius: 5px;
+}
+.ar-reports button.ar-current {
+    outline: 2px solid var(--ar-ink);
+    outline-offset: 0;
+}
 @media (max-width: 1080px) {
     .ar-reports .ar-user {
         grid-template-columns: minmax(130px, 1fr) minmax(0, 1.8fr) minmax(168px, 1fr);

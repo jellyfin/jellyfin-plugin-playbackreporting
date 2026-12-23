@@ -2,12 +2,12 @@
 	 data-require="emby-button,emby-select,emby-checkbox"
 	 data-controller="__plugin/playback_report_settings.js">
 	<div data-role="content">
-		<div class="content-primary" style="overflow-x: scroll;max-width: 60em;">
+		<div class="content-primary" style="overflow-wrap: anywhere;max-width: 60em;">
 			<h2>Playback Report Settings</h2>
 			<h3>
 				<strong>Data Retention</strong>
 			</h3>
-			<div class="selectContainer" style="width: 20em;">
+			<div class="selectContainer" style="width: 20em;max-width: 100%;">
 				<label class="selectLabel" for="max_data_age_select">Keep data for</label>
 				<select is="emby-select" id="max_data_age_select" label="Data Retention" class="emby-select-withcolor emby-select">
 					<option value="0">Clear All</option>
@@ -49,7 +49,7 @@
 				<button is="emby-button" id="set_backup_path" class="raised headerHelpButton emby-button" style="margin-left: 0 !important;">Set Backup Path</button>  Backup Path: <span id="backup_path_label"></span><br />
 			</p>
 
-			<div class="selectContainer" style="width: 20em;">
+			<div class="selectContainer" style="width: 20em;max-width: 100%;">
 				<label class="selectLabel" for="files_to_keep">Backup files to keep</label>
 				<select is="emby-select" id="files_to_keep" label="Backup files to keep" class="emby-select-withcolor emby-select">
 					<option value="1">1</option>
@@ -76,7 +76,7 @@
 
 			<label class="selectLabel" for="user_list_for_add" style="margin-bottom:15px;">Users can be set to ignored so you can have test users and admins that are not included in any of the reports.</label>
 			
-			<div class="selectContainer" style="width: 20em;">
+			<div class="selectContainer" style="width: 20em;max-width: 100%;">
 				<select is="emby-select" id="user_list_for_add" label="Data Retention" class="emby-select-withcolor emby-select">
 				</select> 
 				<div class="selectArrowContainer">

@@ -39,100 +39,44 @@ namespace Jellyfin.Plugin.PlaybackReporting
 
         public IEnumerable<PluginPageInfo> GetPages()
         {
-            return new[]
+            // Keep the existing tab URLs, but share the layout, styles, and
+            // controller so date handling and refresh behavior stay identical.
+            foreach (var name in new[]
             {
-                new PluginPageInfo
+                "user_report",
+                "user_playback_report",
+                "breakdown_report",
+                "hourly_usage_report",
+                "duration_histogram_report"
+            })
+            {
+                yield return new PluginPageInfo
                 {
-                    Name = "user_playback_report",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.user_playback_report.html"
-                },
-                new PluginPageInfo
-                {
-                    Name = "user_playback_report.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.user_playback_report.js"
-                },
-                new PluginPageInfo
-                {
-                    Name = "Chart.bundle.min.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.Chart.bundle.min.js"
-                },
-                new PluginPageInfo
-                {
-                    Name = "playback_report_settings",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.playback_report_settings.html"
-                },
-                new PluginPageInfo
-                {
-                    Name = "playback_report_settings.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.playback_report_settings.js"
-                },
-                new PluginPageInfo
-                {
-                    Name = "hourly_usage_report",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.hourly_usage_report.html"
-                },
-                new PluginPageInfo
-                {
-                    Name = "hourly_usage_report.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.hourly_usage_report.js"
-                },
-                new PluginPageInfo
-                {
-                    Name = "breakdown_report",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.breakdown_report.html"
-                },
-                new PluginPageInfo
-                {
-                    Name = "breakdown_report.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.breakdown_report.js"
-                },
-                new PluginPageInfo
-                {
-                    Name = "duration_histogram_report",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.duration_histogram_report.html"
-                },
-                new PluginPageInfo
-                {
-                    Name = "duration_histogram_report.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.duration_histogram_report.js"
-                },
-                new PluginPageInfo
-                {
-                    Name = "user_report",
+                    Name = name,
                     EmbeddedResourcePath = GetType().Namespace + ".Pages.playback_reporting.html",
-                    EnableInMainMenu = true
-                },
-                new PluginPageInfo
+                    EnableInMainMenu = name == "user_report"
+                };
+            }
+
+            foreach (var file in new[]
+            {
+                "playback_reporting.js",
+                "report_users.js",
+                "report_charts.js",
+                "report_ui.js",
+                "playback_reporting.css",
+                "playback_report_settings.html",
+                "playback_report_settings.js",
+                "custom_query.html",
+                "custom_query.js"
+            })
+            {
+                yield return new PluginPageInfo
                 {
-                    Name = "playback_reporting.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.playback_reporting.js"
-                },
-                new PluginPageInfo
-                {
-                    Name = "report_ui.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.report_ui.js"
-                },
-                new PluginPageInfo
-                {
-                    Name = "report_users.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.report_users.js"
-                },
-                new PluginPageInfo
-                {
-                    Name = "playback_reporting.css",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.playback_reporting.css"
-                },
-                new PluginPageInfo
-                {
-                    Name = "custom_query",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.custom_query.html",
-                },
-                new PluginPageInfo
-                {
-                    Name = "custom_query.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.custom_query.js"
-                }
-            };
+                    Name = file.EndsWith(".html", StringComparison.Ordinal) ? file[..^5] : file,
+                    EmbeddedResourcePath = GetType().Namespace + ".Pages." + file
+                };
+            }
         }
     }
 }
