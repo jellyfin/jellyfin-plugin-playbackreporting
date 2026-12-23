@@ -19,6 +19,15 @@ using System.Collections.Generic;
 
 namespace Jellyfin.Plugin.PlaybackReporting.Data
 {
+    public enum BreakdownColumn
+    {
+        UserId,
+        ItemType,
+        PlaybackMethod,
+        ClientName,
+        DeviceName
+    }
+
     public interface IActivityRepository : IDisposable
     {
         int RemoveUnknownUsers(List<string> known_user_ids);
@@ -30,14 +39,14 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
         void DeleteOldData(DateTime? del_before);
         void AddPlaybackAction(PlaybackInfo play_info);
         void UpdatePlaybackAction(PlaybackInfo play_info);
-        List<Dictionary<string, string>> GetUsageForUser(string date, string user_id, string[] filter, float timezoneOffset);
-        Dictionary<String, Dictionary<string, int>> GetUsageForDays(int days, DateTime end_date, string[] types, string? data_type, float timezoneOffset);
-        SortedDictionary<string, int> GetHourlyUsageReport(int days, DateTime end_date, string[] types, float timezoneOffset);
-        List<Dictionary<string, object>> GetBreakdownReport(int days, DateTime end_date, string type, float timezoneOffset);
-        SortedDictionary<int, int> GetDurationHistogram(int days, DateTime end_date, string[] types);
-        List<Dictionary<string, object>> GetTvShowReport(int days, DateTime end_date, float timezoneOffset);
-        List<Dictionary<string, object>> GetMoviesReport(int days, DateTime end_date, float timezoneOffset);
-        List<Dictionary<string, object>> GetUserReport(int days, DateTime end_date, float timezoneOffset);
+        List<Dictionary<string, string>> GetUsageForUser(ReportPeriod period, string user_id, string[] filter);
+        Dictionary<String, Dictionary<string, int>> GetUsageForDays(ReportPeriod period, string[] types, string? data_type);
+        SortedDictionary<string, int> GetHourlyUsageReport(ReportPeriod period, string[] types);
+        List<Dictionary<string, object>> GetBreakdownReport(ReportPeriod period, BreakdownColumn column);
+        SortedDictionary<int, int> GetDurationHistogram(ReportPeriod period, string[] types);
+        List<Dictionary<string, object>> GetTvShowReport(ReportPeriod period);
+        List<Dictionary<string, object>> GetMoviesReport(ReportPeriod period);
+        List<Dictionary<string, object>> GetUserReport(ReportPeriod period);
         string RunCustomQuery(string query_string, List<string> col_names, List<List<object>> results);
     }
 }
