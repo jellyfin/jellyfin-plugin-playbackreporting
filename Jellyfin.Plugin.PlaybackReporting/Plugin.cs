@@ -62,6 +62,7 @@ namespace Jellyfin.Plugin.PlaybackReporting
             {
                 "playback_reporting.js",
                 "report_users.js",
+                "report_streams.js",
                 "report_charts.js",
                 "report_ui.js",
                 "playback_reporting.css",

@@ -90,7 +90,7 @@ export default function Reports(view, params) {
     root.classList.add('ar-reports');
     root.dataset.report = name;
     const ui = setup(root, index);
-    const state = { open: new Set(), reload: () => load(true) };
+    const state = { open: new Set(), expanded: new Set(), reload: () => load(true) };
     let visible = false;
     let following = true;
     let busy = false;
@@ -172,7 +172,7 @@ export default function Reports(view, params) {
             if (index === 0 || sig !== cached || force || (index === 1 && state.open.size)) {
                 let content;
                 if (!raw) content = empty(lastTypes === '[]' ? 'No recorded media types.' : 'Select a media type.');
-                else if (index === 0) content = renderUsers(raw, following);
+                else if (index === 0) content = renderUsers(raw, following, state.expanded);
                 else if (index === 1) content = playback(raw, dataType === 'time', state, filter, relevant);
                 else if (index === 2)
                     content = div(

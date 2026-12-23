@@ -36,7 +36,7 @@ import {
     summary,
     text
 } from './configurationpage?name=report_ui.js';
-
+import { jobFacts, pipeline, streamPanel } from './configurationpage?name=report_streams.js';
 const optional = (promise) => promise.catch(() => null);
 function titleFor(item) {
     const no =
@@ -76,6 +76,7 @@ export async function users(q, live) {
     ]);
     const allowed = new Map(profiles.filter((x) => !x.in_list).map((x) => [id(x.id), x.name]));
     const ignored = new Set(profiles.filter((x) => x.in_list).map((x) => id(x.id)));
+    const facts = await jobFacts((sessions || []).filter((s) => allowed.has(id(s.UserId))));
     const now = Date.now();
     const rows = new Map();
     for (const row of data) {
@@ -105,7 +106,10 @@ export async function users(q, live) {
         // Never add a synthetic play to the recorded counters, even on the first check-in.
         if (!rows.has(user)) rows.set(user, { user, name: allowed.get(user), count: 0, seconds: 0, active: [] });
         const r = rows.get(user);
+        const key = s.Id + ':' + id(item.Id);
         r.active.push({
+            key,
+            technical: pipeline(s, facts.get(key)),
             paused: Boolean(s.PlayState?.IsPaused),
             title: titleFor(item),
             device: s.DeviceName || s.Client,
@@ -120,7 +124,7 @@ export async function users(q, live) {
     cards.sort((a, b) => Number(b.active.length > 0) - Number(a.active.length > 0) || latest(b) - latest(a));
     return { cards, now, missing: live && !sessions };
 }
-function userCard(row, now, live) {
+function userCard(row, now, live, expanded) {
     const initial = (row.name || '?').slice(0, 1).toUpperCase();
     const avatar = div('ar-avatar', initial);
     if (row.picture && /^[\da-f]{32}$/.test(row.user)) {
@@ -145,6 +149,7 @@ function userCard(row, now, live) {
                 div('ar-dim', device)
             );
             if (stream.length) body.append(setProgress(div('ar-track'), stream.pos / stream.length));
+            body.append(streamPanel(stream, expanded));
         }
     } else {
         const t = row.stop || row.start;
@@ -164,10 +169,12 @@ function userCard(row, now, live) {
     card.dataset.seconds = String(row.seconds);
     return card;
 }
-export function renderUsers({ cards, now, missing }, live) {
+export function renderUsers({ cards, now, missing }, live, expanded) {
+    const active = new Set(cards.flatMap((r) => r.active.map((v) => v.key)));
+    for (const key of expanded) if (!active.has(key)) expanded.delete(key);
     const total = sum(cards.map((r) => r.count)),
         seconds = sum(cards.map((r) => r.seconds));
-    const list = div('ar-list', ...cards.map((r) => userCard(r, now, live)));
+    const list = div('ar-list', ...cards.map((r) => userCard(r, now, live, expanded)));
     return div(
         'ar-report',
         summary(
