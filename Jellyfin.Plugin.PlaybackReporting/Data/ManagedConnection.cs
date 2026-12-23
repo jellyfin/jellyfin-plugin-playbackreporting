@@ -42,6 +42,8 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             _db.Execute(sql, values);
         }
 
+        public int Changes => _db.Changes;
+
         public int GetChangeCount()
         {
             return _db.TotalChanges;

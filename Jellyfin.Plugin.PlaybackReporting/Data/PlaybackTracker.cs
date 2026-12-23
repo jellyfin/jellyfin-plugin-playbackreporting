@@ -15,124 +15,65 @@ along with this program. If not, see<http://www.gnu.org/licenses/>.
 */
 
 using System;
-using System.Collections.Generic;
-using MediaBrowser.Controller.Library;
-using Microsoft.Extensions.Logging;
 
-namespace Jellyfin.Plugin.PlaybackReporting.Data
+namespace Jellyfin.Plugin.PlaybackReporting.Data;
+
+/// <summary>
+/// Counts played time, not wall time or seek position. Keep the existing
+/// write throttle for ordinary heartbeats but never delay a pause or resume.
+/// Access is serialized by the event monitor.
+/// </summary>
+public sealed class PlaybackTracker
 {
-    public class PlaybackTracker
+    private static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(20);
+    private readonly TimeProvider _clock;
+    private readonly string? _playSessionId;
+    private long _lastEvent;
+    private long _lastSaved;
+    private TimeSpan _played;
+    private bool _paused;
+
+    public PlaybackTracker(bool paused, TimeProvider? clock = null, string? playSessionId = null)
     {
-        private bool IsPaused;
-        public PlaybackInfo? TrackedPlaybackInfo { set; get; }
-        private readonly ILogger<PlaybackTracker> _logger;
-        private readonly List<KeyValuePair<DateTime, ActionType>> event_tracking = new List<KeyValuePair<DateTime, ActionType>>();
-        public DateTime LastUpdated = DateTime.MinValue;
+        _clock = clock ?? TimeProvider.System;
+        _playSessionId = playSessionId;
+        Started = _clock.GetLocalNow().LocalDateTime;
+        _lastSaved = _lastEvent = _clock.GetTimestamp();
+        _paused = paused;
+    }
 
-        private enum ActionType { START, STOP, PAUSE, UNPAUSE, NONE }
+    public DateTime Started { get; }
 
-        public PlaybackTracker(ILogger<PlaybackTracker> logger)
+    public PlaybackInfo? TrackedPlaybackInfo { get; private set; }
+
+    // Older clients and automatic progress events may not carry a play ID.
+    public bool Matches(string? playSessionId)
+        => string.IsNullOrEmpty(playSessionId) || string.IsNullOrEmpty(_playSessionId) || playSessionId == _playSessionId;
+
+    public void Register(PlaybackInfo info)
+    {
+        TrackedPlaybackInfo = info;
+        Update(_paused, force: true);
+    }
+
+    public bool Update(bool paused, bool force = false)
+    {
+        long now = _clock.GetTimestamp();
+        if (!_paused)
         {
-            _logger = logger;
+            _played += _clock.GetElapsedTime(_lastEvent, now);
         }
 
-        public List<string> ProcessProgress(PlaybackProgressEventArgs e)
+        bool changed = paused != _paused;
+        _paused = paused;
+        _lastEvent = now;
+        if (TrackedPlaybackInfo is null || (!force && !changed && _clock.GetElapsedTime(_lastSaved, now) < SaveInterval))
         {
-            List<string> event_log = new List<string>();
-            if (IsPaused != e.IsPaused)
-            {
-                KeyValuePair<DateTime, ActionType> play_event;
-                if (e.IsPaused)
-                {
-                    play_event = new KeyValuePair<DateTime, ActionType>(DateTime.Now, ActionType.PAUSE);
-                    event_log.Add("PauseEvent(" + play_event.Key + ")");
-                }
-                else
-                {
-                    play_event = new KeyValuePair<DateTime, ActionType>(DateTime.Now, ActionType.UNPAUSE);
-                    event_log.Add("UnPaused Event(" + play_event.Key + ")");
-                }
-                event_tracking.Add(play_event);
-
-                IsPaused = e.IsPaused;
-            }
-
-            CalculateDuration(event_log);
-
-            return event_log;
+            return false;
         }
 
-        public void ProcessStart(PlaybackProgressEventArgs e)
-        {
-            IsPaused = e.IsPaused;
-            KeyValuePair<DateTime, ActionType> play_event = new KeyValuePair<DateTime, ActionType>(DateTime.Now, ActionType.START);
-            event_tracking.Add(play_event);
-            _logger.LogInformation("PlaybackTracker : Adding Start Event : {PlayEventKey}", play_event.Key);
-        }
-
-        public List<string> ProcessStop(PlaybackStopEventArgs e)
-        {
-            IsPaused = e.IsPaused;
-            KeyValuePair<DateTime, ActionType> play_event = new KeyValuePair<DateTime, ActionType>(DateTime.Now, ActionType.STOP);
-            event_tracking.Add(play_event);
-            _logger.LogInformation("PlaybackTracker : Adding Stop Event : {PlayEventKey}", play_event.Key);
-
-            List<string> event_log = new List<string>();
-            CalculateDuration(event_log);
-            return event_log;
-        }
-
-        public void CalculateDuration(List<string> eventLog)
-        {
-            int duration = 0;
-
-            if (TrackedPlaybackInfo == null)
-            {
-                return;
-            }
-
-            List<KeyValuePair<DateTime, ActionType>> events;
-            // if the last event is not a stop event then add one to allow duration calculation to work
-            if (event_tracking.Count > 0 && event_tracking[^1].Value != ActionType.STOP)
-            {
-                events = new List<KeyValuePair<DateTime, ActionType>>();
-                foreach (KeyValuePair<DateTime, ActionType> e in event_tracking)
-                {
-                    events.Add(e);
-                }
-                KeyValuePair<DateTime, ActionType> stop_event = new KeyValuePair<DateTime, ActionType>(LastUpdated, ActionType.STOP);
-                events.Add(stop_event);
-            }
-            else
-            {
-                events = event_tracking;
-            }
-
-            eventLog.Add("EventCount(" + events.Count + ")");
-
-            KeyValuePair<DateTime, ActionType> prev_event = new KeyValuePair<DateTime, ActionType>(DateTime.Now, ActionType.NONE);
-
-            foreach (KeyValuePair<DateTime, ActionType> e in events)
-            {
-                eventLog.Add("Event(" + e.Key + "," + e.Value + ")");
-                if (prev_event.Value != ActionType.NONE)
-                {
-                    ActionType action01 = prev_event.Value;
-                    ActionType action02 = e.Value;
-                    // count up the activity that is considered PLAYING i.e. the client was actually playing and not paused
-                    if ((action01 == ActionType.START || action01 == ActionType.UNPAUSE) && (action02 == ActionType.STOP || action02 == ActionType.PAUSE))
-                    {
-                        TimeSpan diff = e.Key.Subtract(prev_event.Key);
-                        double diff_seconds = diff.TotalSeconds;
-                        duration += (int)diff_seconds;
-                        eventLog.Add("Diff(" + (int)diff_seconds + ","+ duration + ")");
-                    }
-                }
-                prev_event = e;
-            }
-
-            eventLog.Add("Total(" + duration + ")");
-            TrackedPlaybackInfo.PlaybackDuration = duration;
-        }
+        _lastSaved = now;
+        TrackedPlaybackInfo.PlaybackDuration = (int)_played.TotalSeconds;
+        return true;
     }
 }

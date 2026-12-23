@@ -21,20 +21,40 @@
 This plugin enables the collection and visualization of user and media activity on your server.
 This information can be viewed as a multitude of different graphs, and can also be queried straight from the Jellyfin database.
 
+## Using the reports
+
+Select **Playback Reporting** in the administrator dashboard. Today’s reports refresh every 30 seconds while visible. Selecting an earlier date keeps it fixed; **Today** resumes live updates.
+
+- **Users** shows live playback separately from recorded totals. A session can appear as Playing or Paused before the 20-second qualification period ends. **Stopped** requires matching start and stop entries in the recent activity log. Otherwise the card shows the recorded start time.
+- **Stream details** shows the session connection category, media bitrate, source and output formats, and any known copy, hardware or software conversion. The connection label is not proof of a particular network route. Bitrate is not a measured download speed.
+- **Playback** lets you tap a bar or pick a date, then expand a user to see that day’s plays. Removing a play affects reporting history only, not the underlying media.
+- **Breakdown** compares plays and watch time by the selected grouping. **Usage** shows totals by weekday and hour, plus a tappable weekly grid. **Duration** shows five-minute intervals.
+
+### Time and hardware limits
+
+The selected end date is inclusive. Four weeks covers 28 calendar days in the browser’s time zone. The API also accepts a numeric UTC offset, falling back to the server’s zone when neither is available. Existing dates are read as server-local wall times; no database migration is required. A repeated local hour in old timestamps cannot be disambiguated. The pause fix applies to new sessions and does not rewrite old durations.
+
+The administrator-only stream endpoint checks the active play session, device and transcoder. On Linux, it can show a GPU number when a CUDA/NVENC job has a single identifiable NVIDIA device open (`/dev/nvidiaN`). This is the device minor number, not necessarily the CUDA ordinal. A completed job may leave buffered media playing without an active GPU. No extra permissions, monitoring service or Docker socket are required; missing details are omitted.
+
 ## Installation
 
 [See the official documentation for install instructions](https://jellyfin.org/docs/general/server/plugins/index.html#installing).
 
 ## Build
 
-1. To build this plugin you will need [.Net 8.x](https://dotnet.microsoft.com/download/dotnet/8.0).
+Use the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) from the repository root:
 
-2. Build plugin with following command
-  ```
-  dotnet publish --configuration Release --output bin
-  ```
+```sh
+dotnet publish Jellyfin.Plugin.PlaybackReporting --configuration Release --output bin
+```
 
-3. Place the dll-file in the `plugins/playbackreporting` folder (you might need to create the folders) of your JF install
+To test a local build, back up the plugin folder and reporting database. With Jellyfin stopped, copy only `Jellyfin.Plugin.PlaybackReporting.dll` and `SQLitePCL.pretty.dll` from `bin` into the plugin directory. Do not install the other assemblies. Start Jellyfin and reload the dashboard.
+
+## Tests
+
+`dotnet test --configuration Release` runs against temporary SQLite databases and a simulated playback clock. It does not require a live server, GPU or watch history.
+
+For browser checks, use a test server with sample data. Compare totals across the five tabs at desktop and phone widths. Check a historical date, media filters, a user drill-down and a play that starts, pauses, resumes and stops. Only the visible current report should refresh. Verify a single recorded play and a duration that excludes the pause.
 
 ## Releasing
 

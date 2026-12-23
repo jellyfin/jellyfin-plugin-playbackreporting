@@ -16,7 +16,9 @@ along with this program. If not, see<http://www.gnu.org/licenses/>.
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using MediaBrowser.Controller;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging;
@@ -26,7 +28,6 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
 {
     public class ActivityRepository : BaseSqliteRepository, IActivityRepository
     {
-        private static readonly string DATE_TIME_FORMAT = "yyyy-MM-dd HH:mm:ss";
         private readonly ILogger<ActivityRepository> _logger;
         protected IFileSystem FileSystem { get; private set; }
 
@@ -98,12 +99,6 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
 
                 connection.Execute("create table if not exists UserList (UserId TEXT)");
             }
-        }
-
-        private TimeSpan CalculateUserServerTimezoneOffset(float userOffset)
-        {
-            var serverOffset = TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
-            return serverOffset.Subtract(TimeSpan.FromHours(userOffset));
         }
 
         public string RunCustomQuery(string query_string, List<string> col_names, List<List<object>> results)
@@ -399,19 +394,41 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             }
         }
 
-        public List<Dictionary<string, string>> GetUsageForUser(string date, string userId, string[] types, float timezoneOffset)
+        public bool RemovePlay(long rowId, Guid userId, Guid itemId, string recordedAt)
         {
-            List<string> filters = new List<string>();
-            foreach (string filter in types)
+            // SQLite can reuse a rowid after pruning. A stale card must not
+            // remove a newer play, even for the same user and title.
+            const string sql = """
+                DELETE FROM PlaybackActivity
+                WHERE rowid = ? AND UserId = ? AND ItemId = ? AND DateCreated = ?
+                  AND UserId NOT IN (SELECT UserId FROM UserList)
+                """;
+            using (WriteLock.Write())
             {
-                filters.Add("'" + filter + "'");
+                using var connection = CreateConnection();
+                connection.Execute(sql, rowId, userId.ToString("N"), itemId.ToString("N"), recordedAt);
+                return connection.Changes == 1;
             }
+        }
 
+        private static string TypeParameters(int count)
+            => string.Join(",", Enumerable.Range(0, count).Select(i => $"@type{i}"));
+
+        private static void BindTypes(IStatement statement, string[] types)
+        {
+            for (int i = 0; i < types.Length; i++)
+            {
+                statement.TryBind($"@type{i}", types[i]);
+            }
+        }
+
+        public List<Dictionary<string, string>> GetUsageForUser(ReportPeriod period, string userId, string[] types)
+        {
             string sql_query = "SELECT DateCreated, ItemId, ItemType, ItemName, ClientName, PlaybackMethod, DeviceName, PlayDuration, rowid " +
                                "FROM PlaybackActivity " +
-                               "WHERE DateCreated >= @date_from AND DateCreated <= @date_to " +
-                               "AND UserId = @user_id " +
-                               "AND ItemType IN (" + string.Join(",", filters) + ") " +
+                               "WHERE DateCreated >= @start_date AND DateCreated < @end_date " +
+                               "AND UserId = @user_id AND UserId NOT IN (SELECT UserId FROM UserList) " +
+                               "AND ItemType IN (" + TypeParameters(types.Length) + ") " +
                                "ORDER BY DateCreated";
 
             List<Dictionary<string, string>> items = new List<Dictionary<string, string>>();
@@ -419,18 +436,16 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             {
                 using var connection = CreateConnection(true);
                 using var statement = connection.PrepareStatement(sql_query);
-                var userServerTimezoneOffset = CalculateUserServerTimezoneOffset(timezoneOffset);
-                var fromDate = DateTime.Parse(date + " 00:00:00").Add(userServerTimezoneOffset);
-                var toDate = fromDate.AddHours(23).AddMinutes(59).AddSeconds(59);
-                statement.TryBind("@date_from", fromDate.ToString(DATE_TIME_FORMAT));
-                statement.TryBind("@date_to", toDate.ToString(DATE_TIME_FORMAT));
+                period.BindDates(statement);
+                BindTypes(statement, types);
                 statement.TryBind("@user_id", userId);
                 foreach (var row in statement.ExecuteQuery())
                 {
                     var time = row[0].ReadDateTime();
                     Dictionary<string, string> item = new Dictionary<string, string>
                     {
-                        ["Time"] = time.Add(userServerTimezoneOffset).ToString("h:mm tt"),
+                        ["RecordedAt"] = row[0].ToString(),
+                        ["Time"] = period.ToReportTime(time).ToString("h:mm tt", CultureInfo.InvariantCulture),
                         ["Id"] = row[1].ToString(),
                         ["Type"] = row[2].ToString(),
                         ["ItemName"] = row[3].ToString(),
@@ -448,32 +463,13 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             return items;
         }
 
-        public Dictionary<String, Dictionary<string, int>> GetUsageForDays(int days, DateTime endDate, string[] types, string? dataType, float timezoneOffset)
+        public Dictionary<String, Dictionary<string, int>> GetUsageForDays(ReportPeriod period, string[] types, string? dataType)
         {
-            List<string> filters = new List<string>();
-            foreach (string filter in types)
-            {
-                filters.Add("'" + filter + "'");
-            }
-
-            string sql_query = "";
-            if (dataType == "count")
-            {
-                sql_query += "SELECT UserId, DateCreated AS date, COUNT(1) AS count ";
-            }
-            else
-            {
-                sql_query += "SELECT UserId, DateCreated AS date, SUM(PlayDuration) AS count ";
-            }
-            sql_query += "FROM PlaybackActivity ";
-            sql_query += "WHERE DateCreated >= @start_date AND DateCreated <= @end_date ";
-            sql_query += "AND ItemType IN (" + string.Join(",", filters) + ") ";
-            sql_query += "AND UserId not IN (select UserId from UserList) ";
-            sql_query += "GROUP BY UserId, date ORDER BY UserId, date ASC";
-
-            var userServerTimezoneOffset = CalculateUserServerTimezoneOffset(timezoneOffset);
-            endDate = endDate.Add(userServerTimezoneOffset);
-            DateTime start_date = endDate.Subtract(new TimeSpan(days, 0, 0, 0));
+            // Group only after converting each play to the viewer's calendar day.
+            string sql_query = "SELECT UserId, DateCreated, PlayDuration FROM PlaybackActivity " +
+                               "WHERE DateCreated >= @start_date AND DateCreated < @end_date " +
+                               "AND ItemType IN (" + TypeParameters(types.Length) + ") " +
+                               "AND UserId NOT IN (SELECT UserId FROM UserList)";
 
             Dictionary<string, Dictionary<string, int>> usage = new Dictionary<string, Dictionary<string, int>>();
 
@@ -481,87 +477,57 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             {
                 using var connection = CreateConnection(true);
                 using var statement = connection.PrepareStatement(sql_query);
-                statement.TryBind("@start_date", start_date.ToString(DATE_TIME_FORMAT));
-                statement.TryBind("@end_date", endDate.AddDays(1).AddSeconds(-1).ToString(DATE_TIME_FORMAT));
+                period.BindDates(statement);
+                BindTypes(statement, types);
 
                 foreach (var row in statement.ExecuteQuery())
                 {
                     string user_id = row[0].ToString();
-                    Dictionary<string, int> userWatchesByDate;
-                    if (usage.ContainsKey(user_id))
+                    if (!usage.TryGetValue(user_id, out var byDay))
                     {
-                        userWatchesByDate = usage[user_id];
+                        byDay = new Dictionary<string, int>();
+                        usage.Add(user_id, byDay);
                     }
-                    else
-                    {
-                        userWatchesByDate = new Dictionary<string, int>();
-                        usage.Add(user_id, userWatchesByDate);
-                    }
-                    string date_string = DateTime.Parse(row[1].ToString()).Add(userServerTimezoneOffset).ToString("yyyy-MM-dd");
-                    int count_int = row[2].ToInt();
-                    if (userWatchesByDate.ContainsKey(date_string))
-                    {
-                        var count = userWatchesByDate[date_string];
-                        userWatchesByDate[date_string] = count_int + count;
-                    }
-                    else
-                    {
-                        userWatchesByDate.Add(date_string, count_int);
-                    }
+
+                    string day = period.ToReportTime(row[1].ReadDateTime()).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    byDay[day] = byDay.GetValueOrDefault(day) + (dataType == "count" ? 1 : row[2].ToInt());
                 }
             }
 
             return usage;
         }
 
-        public SortedDictionary<string, int> GetHourlyUsageReport(int days, DateTime endDate, string[] types, float timezoneOffset)
+        public SortedDictionary<string, int> GetHourlyUsageReport(ReportPeriod period, string[] types)
         {
-            List<string> filters = new List<string>();
-            foreach (string filter in types)
-            {
-                filters.Add("'" + filter + "'");
-            }
-
             SortedDictionary<string, int> report_data = new SortedDictionary<string, int>();
-            var userServerTimezoneOffset = CalculateUserServerTimezoneOffset(timezoneOffset);
-            endDate = endDate.Add(userServerTimezoneOffset);
-            DateTime start_date = endDate.Subtract(new TimeSpan(days, 0, 0, 0));
-
             string sql = "SELECT DateCreated, PlayDuration ";
             sql += "FROM PlaybackActivity ";
-            sql += "WHERE DateCreated >= @start_date AND DateCreated <= @end_date ";
+            sql += "WHERE DateCreated >= @start_date AND DateCreated < @end_date ";
             sql += "AND UserId not IN (select UserId from UserList) ";
-            sql += "AND ItemType IN (" + string.Join(",", filters) + ")";
+            sql += "AND ItemType IN (" + TypeParameters(types.Length) + ")";
 
             using (WriteLock.Read())
             {
                 using var connection = CreateConnection(true);
                 using var statement = connection.PrepareStatement(sql);
-                statement.TryBind("@start_date", start_date.ToString(DATE_TIME_FORMAT));
-                statement.TryBind("@end_date", endDate.AddDays(1).AddSeconds(-1).ToString(DATE_TIME_FORMAT));
+                period.BindDates(statement);
+                BindTypes(statement, types);
 
                 foreach (var row in statement.ExecuteQuery())
                 {
-                    DateTime date = row[0].ReadDateTime().Add(userServerTimezoneOffset);
+                    DateTime utc = row[0].ReadDateTime();
                     int duration = row[1].ToInt();
 
-                    int seconds_left_in_hour = 3600 - (date.Minute * 60 + date.Second);
-                    _logger.LogInformation("Processing - date: {Date} duration: {Duration} seconds_left_in_hour {SecondsLeftInHour}", date, duration, seconds_left_in_hour);
+                    // Advance the instant, not the wall clock, across DST transitions.
                     while (duration > 0)
                     {
-                        string hour_id = (int)date.DayOfWeek + "-" + date.ToString("HH");
-                        if (duration > seconds_left_in_hour)
-                        {
-                            AddTimeToHours(report_data, hour_id, seconds_left_in_hour);
-                        }
-                        else
-                        {
-                            AddTimeToHours(report_data, hour_id, duration);
-                        }
-
-                        duration -= seconds_left_in_hour;
-                        seconds_left_in_hour = 3600;
-                        date = date.AddHours(1);
+                        DateTime date = period.ToReportTime(utc);
+                        int chunk = Math.Min(duration, 3600 - (date.Minute * 60 + date.Second));
+                        string hour = (int)date.DayOfWeek + "-" + date.ToString("HH", CultureInfo.InvariantCulture);
+                        report_data.TryGetValue(hour, out int seconds);
+                        report_data[hour] = seconds + chunk;
+                        duration -= chunk;
+                        utc = utc.AddSeconds(chunk);
                     }
                 }
             }
@@ -569,134 +535,27 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             return report_data;
         }
 
-        private void AddTimeToHours(SortedDictionary<string, int> reportData, string key, int count)
+        public List<Dictionary<string, object>> GetBreakdownReport(ReportPeriod period, BreakdownColumn column)
         {
-            _logger.LogInformation("Adding Time : {Key} - {Count}", key, count);
-            if (reportData.ContainsKey(key))
-            {
-                reportData[key] += count;
-            }
-            else
-            {
-                reportData.Add(key, count);
-            }
-        }
-
-        public List<Dictionary<string, object>> GetBreakdownReport(int days, DateTime endDate, string type, float timezoneOffset)
-        {
-            // UserId ItemType PlaybackMethod ClientName DeviceName
-
             List<Dictionary<string, object>> report = new List<Dictionary<string, object>>();
 
-            var userServerTimezoneOffset = CalculateUserServerTimezoneOffset(timezoneOffset);
-            endDate = endDate.Add(userServerTimezoneOffset);
-            DateTime start_date = endDate.Subtract(new TimeSpan(days, 0, 0, 0));
-
-            string sql = "SELECT " + type + ", COUNT(1) AS PlayCount, SUM(PlayDuration) AS Seconds ";
+            string sql = "SELECT " + column + ", COUNT(1) AS PlayCount, SUM(PlayDuration) AS Seconds ";
             sql += "FROM PlaybackActivity ";
-            sql += "WHERE DateCreated >= @start_date AND DateCreated <= @end_date ";
+            sql += "WHERE DateCreated >= @start_date AND DateCreated < @end_date ";
             sql += "AND UserId not IN (select UserId from UserList) ";
-            sql += "GROUP BY " + type;
+            sql += "GROUP BY " + column;
 
             using (WriteLock.Read())
             {
                 using var connection = CreateConnection(true);
                 using var statement = connection.PrepareStatement(sql);
-                statement.TryBind("@start_date", start_date.ToString(DATE_TIME_FORMAT));
-                statement.TryBind("@end_date", endDate.AddDays(1).AddSeconds(-1).ToString(DATE_TIME_FORMAT));
+                period.BindDates(statement);
 
                 foreach (var row in statement.ExecuteQuery())
                 {
                     string item_label = row[0].ToString();
                     int action_count = row[1].ToInt();
-                    int seconds_sum = row[2].ToInt();
-
-                    Dictionary<string, object> row_data = new Dictionary<string, object>
-                            {
-                                {"label", item_label}, {"count", action_count}, {"time", seconds_sum}
-                            };
-                    report.Add(row_data);
-                }
-            }
-
-            return report;
-        }
-
-        public SortedDictionary<int, int> GetDurationHistogram(int days, DateTime endDate, string[] types)
-        {
-            /*
-            SELECT CAST(PlayDuration / 300 as int) AS FiveMinBlock, COUNT(1) ActionCount
-            FROM PlaybackActivity
-            GROUP BY CAST(PlayDuration / 300 as int)
-            ORDER BY CAST(PlayDuration / 300 as int) ASC;
-            */
-
-            List<string> filters = new List<string>();
-            foreach (string filter in types)
-            {
-                filters.Add("'" + filter + "'");
-            }
-
-            SortedDictionary<int, int> report = new SortedDictionary<int, int>();
-            DateTime start_date = endDate.Subtract(new TimeSpan(days, 0, 0, 0));
-
-            string sql =
-                "SELECT CAST(PlayDuration / 300 as int) AS FiveMinBlock, COUNT(1) ActionCount " +
-                "FROM PlaybackActivity " +
-                "WHERE DateCreated >= @start_date AND DateCreated <= @end_date " +
-                "AND UserId not IN (select UserId from UserList) " +
-                "AND ItemType IN (" + string.Join(",", filters) + ") " +
-                "GROUP BY CAST(PlayDuration / 300 as int) " +
-                "ORDER BY CAST(PlayDuration / 300 as int) ASC";
-
-            using (WriteLock.Read())
-            {
-                using var connection = CreateConnection(true);
-                using var statement = connection.PrepareStatement(sql);
-                statement.TryBind("@start_date", start_date.ToString("yyyy-MM-dd 00:00:00"));
-                statement.TryBind("@end_date", endDate.ToString("yyyy-MM-dd 23:59:59"));
-
-                foreach (var row in statement.ExecuteQuery())
-                {
-                    int block_num = row[0].ToInt();
-                    int count = row[1].ToInt();
-                    report.Add(block_num, count);
-                }
-            }
-
-            return report;
-        }
-
-        public List<Dictionary<string, object>> GetTvShowReport(int days, DateTime endDate, float timezoneOffset)
-        {
-            List<Dictionary<string, object>> report = new List<Dictionary<string, object>>();
-
-            var userServerTimezoneOffset = CalculateUserServerTimezoneOffset(timezoneOffset);
-            endDate = endDate.Add(userServerTimezoneOffset);
-            DateTime start_date = endDate.Subtract(new TimeSpan(days, 0, 0, 0));
-
-            string sql = "";
-            sql += "SELECT substr(ItemName,0, instr(ItemName, ' - ')) AS name, ";
-            sql += "COUNT(1) AS play_count, ";
-            sql += "SUM(PlayDuration) AS total_duarion ";
-            sql += "FROM PlaybackActivity ";
-            sql += "WHERE ItemType = 'Episode' ";
-            sql += "AND DateCreated >= @start_date AND DateCreated <= @end_date ";
-            sql += "AND UserId not IN (select UserId from UserList) ";
-            sql += "GROUP BY name";
-
-            using (WriteLock.Read())
-            {
-                using var connection = CreateConnection(true);
-                using var statement = connection.PrepareStatement(sql);
-                statement.TryBind("@start_date", start_date.ToString(DATE_TIME_FORMAT));
-                statement.TryBind("@end_date", endDate.AddDays(1).AddSeconds(-1).ToString(DATE_TIME_FORMAT));
-
-                foreach (var row in statement.ExecuteQuery())
-                {
-                    string item_label = row[0].ToString();
-                    int action_count = row[1].ToInt();
-                    int seconds_sum = row[2].ToInt();
+                    long seconds_sum = row[2].ToInt64();
 
                     Dictionary<string, object> row_data = new Dictionary<string, object>
                     {
@@ -711,21 +570,47 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             return report;
         }
 
-        public List<Dictionary<string, object>> GetMoviesReport(int days, DateTime endDate, float timezoneOffset)
+        public SortedDictionary<int, int> GetDurationHistogram(ReportPeriod period, string[] types)
+        {
+            SortedDictionary<int, int> report = new SortedDictionary<int, int>();
+            string sql =
+                "SELECT CAST(PlayDuration / 300 as int) AS FiveMinBlock, COUNT(1) ActionCount " +
+                "FROM PlaybackActivity " +
+                "WHERE DateCreated >= @start_date AND DateCreated < @end_date " +
+                "AND UserId not IN (select UserId from UserList) " +
+                "AND ItemType IN (" + TypeParameters(types.Length) + ") " +
+                "GROUP BY CAST(PlayDuration / 300 as int) " +
+                "ORDER BY CAST(PlayDuration / 300 as int) ASC";
+
+            using (WriteLock.Read())
+            {
+                using var connection = CreateConnection(true);
+                using var statement = connection.PrepareStatement(sql);
+                period.BindDates(statement);
+                BindTypes(statement, types);
+
+                foreach (var row in statement.ExecuteQuery())
+                {
+                    int block_num = row[0].ToInt();
+                    int count = row[1].ToInt();
+                    report.Add(block_num, count);
+                }
+            }
+
+            return report;
+        }
+
+        public List<Dictionary<string, object>> GetTvShowReport(ReportPeriod period)
         {
             List<Dictionary<string, object>> report = new List<Dictionary<string, object>>();
 
-            var userServerTimezoneOffset = CalculateUserServerTimezoneOffset(timezoneOffset);
-            endDate = endDate.Add(userServerTimezoneOffset);
-            DateTime start_date = endDate.Subtract(new TimeSpan(days, 0, 0, 0));
-
             string sql = "";
-            sql += "SELECT ItemName AS name, ";
+            sql += "SELECT substr(ItemName,0, instr(ItemName, ' - ')) AS name, ";
             sql += "COUNT(1) AS play_count, ";
             sql += "SUM(PlayDuration) AS total_duarion ";
             sql += "FROM PlaybackActivity ";
-            sql += "WHERE ItemType = 'Movie' ";
-            sql += "AND DateCreated >= @start_date AND DateCreated <= @end_date ";
+            sql += "WHERE ItemType = 'Episode' ";
+            sql += "AND DateCreated >= @start_date AND DateCreated < @end_date ";
             sql += "AND UserId not IN (select UserId from UserList) ";
             sql += "GROUP BY name";
 
@@ -733,19 +618,20 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             {
                 using var connection = CreateConnection(true);
                 using var statement = connection.PrepareStatement(sql);
-                statement.TryBind("@start_date", start_date.ToString(DATE_TIME_FORMAT));
-                statement.TryBind("@end_date", endDate.AddDays(1).AddSeconds(-1).ToString(DATE_TIME_FORMAT));
+                period.BindDates(statement);
 
                 foreach (var row in statement.ExecuteQuery())
                 {
                     string item_label = row[0].ToString();
                     int action_count = row[1].ToInt();
-                    int seconds_sum = row[2].ToInt();
+                    long seconds_sum = row[2].ToInt64();
 
                     Dictionary<string, object> row_data = new Dictionary<string, object>
-                            {
-                                {"label", item_label}, {"count", action_count}, {"time", seconds_sum}
-                            };
+                    {
+                        { "label", item_label },
+                        { "count", action_count },
+                        { "time", seconds_sum }
+                    };
                     report.Add(row_data);
                 }
             }
@@ -753,38 +639,76 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             return report;
         }
 
-        public List<Dictionary<string, object>> GetUserReport(int days, DateTime endDate, float timezoneOffset)
+        public List<Dictionary<string, object>> GetMoviesReport(ReportPeriod period)
         {
             List<Dictionary<string, object>> report = new List<Dictionary<string, object>>();
 
-            var userServerTimezoneOffset = CalculateUserServerTimezoneOffset(timezoneOffset);
-            endDate = endDate.Add(userServerTimezoneOffset);
-            DateTime start_date = endDate.Subtract(new TimeSpan(days, 0, 0, 0));
-
             string sql = "";
-            sql += "SELECT x.latest_date, x.UserId, x.play_count, x.total_duarion, y.ItemName, y.DeviceName ";
-            sql += "FROM( ";
-            sql += "SELECT MAX(DateCreated) AS latest_date, UserId, COUNT(1) AS play_count, SUM(PlayDuration) AS total_duarion ";
+            sql += "SELECT ItemName AS name, ";
+            sql += "COUNT(1) AS play_count, ";
+            sql += "SUM(PlayDuration) AS total_duarion ";
             sql += "FROM PlaybackActivity ";
-            sql += "WHERE DateCreated >= @start_date AND DateCreated <= @end_date ";
+            sql += "WHERE ItemType = 'Movie' ";
+            sql += "AND DateCreated >= @start_date AND DateCreated < @end_date ";
             sql += "AND UserId not IN (select UserId from UserList) ";
-            sql += "GROUP BY UserId ";
-            sql += ") AS x ";
-            sql += "INNER JOIN PlaybackActivity AS y ON x.latest_date = y.DateCreated AND x.UserId = y.UserId ";
-            sql += "ORDER BY x.latest_date DESC";
+            sql += "GROUP BY name";
 
             using (WriteLock.Read())
             {
                 using var connection = CreateConnection(true);
                 using var statement = connection.PrepareStatement(sql);
-                statement.TryBind("@start_date", start_date.ToString(DATE_TIME_FORMAT));
-                statement.TryBind("@end_date", endDate.AddDays(1).AddSeconds(-1).ToString(DATE_TIME_FORMAT));
+                period.BindDates(statement);
+
+                foreach (var row in statement.ExecuteQuery())
+                {
+                    string item_label = row[0].ToString();
+                    int action_count = row[1].ToInt();
+                    long seconds_sum = row[2].ToInt64();
+
+                    Dictionary<string, object> row_data = new Dictionary<string, object>
+                    {
+                        { "label", item_label },
+                        { "count", action_count },
+                        { "time", seconds_sum }
+                    };
+                    report.Add(row_data);
+                }
+            }
+
+            return report;
+        }
+
+        public List<Dictionary<string, object>> GetUserReport(ReportPeriod period)
+        {
+            List<Dictionary<string, object>> report = new List<Dictionary<string, object>>();
+
+            // One row per user, even if two plays share an exact timestamp.
+            const string sql = """
+                SELECT DateCreated, UserId, Plays, Seconds, ItemName, DeviceName, ItemId
+                FROM (
+                    SELECT DateCreated, UserId, ItemName, DeviceName, ItemId,
+                           COUNT(*) OVER (PARTITION BY UserId) AS Plays,
+                           SUM(PlayDuration) OVER (PARTITION BY UserId) AS Seconds,
+                           ROW_NUMBER() OVER (PARTITION BY UserId ORDER BY DateCreated DESC, rowid DESC) AS Rank
+                    FROM PlaybackActivity
+                    WHERE DateCreated >= @start_date AND DateCreated < @end_date
+                      AND UserId NOT IN (SELECT UserId FROM UserList)
+                )
+                WHERE Rank = 1
+                ORDER BY DateCreated DESC
+                """;
+
+            using (WriteLock.Read())
+            {
+                using var connection = CreateConnection(true);
+                using var statement = connection.PrepareStatement(sql);
+                period.BindDates(statement);
 
                 foreach (var row in statement.ExecuteQuery())
                 {
                     Dictionary<string, object> row_data = new Dictionary<string, object>();
 
-                    DateTime latest_date = row[0].ReadDateTime().Add(userServerTimezoneOffset);
+                    DateTime latest_date = row[0].ReadDateTime();
                     row_data.Add("latest_date", latest_date);
 
                     string user_id = row[1].ToString();
@@ -800,6 +724,7 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
 
                     string client_name = row[5].ToString();
                     row_data.Add("client_name", client_name);
+                    row_data.Add("item_id", row[6].ToString());
 
                     report.Add(row_data);
                 }
