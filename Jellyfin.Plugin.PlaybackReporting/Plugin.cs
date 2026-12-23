@@ -99,13 +99,28 @@ namespace Jellyfin.Plugin.PlaybackReporting
                 new PluginPageInfo
                 {
                     Name = "user_report",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.user_report.html",
+                    EmbeddedResourcePath = GetType().Namespace + ".Pages.playback_reporting.html",
                     EnableInMainMenu = true
                 },
                 new PluginPageInfo
                 {
-                    Name = "user_report.js",
-                    EmbeddedResourcePath = GetType().Namespace + ".Pages.user_report.js"
+                    Name = "playback_reporting.js",
+                    EmbeddedResourcePath = GetType().Namespace + ".Pages.playback_reporting.js"
+                },
+                new PluginPageInfo
+                {
+                    Name = "report_ui.js",
+                    EmbeddedResourcePath = GetType().Namespace + ".Pages.report_ui.js"
+                },
+                new PluginPageInfo
+                {
+                    Name = "report_users.js",
+                    EmbeddedResourcePath = GetType().Namespace + ".Pages.report_users.js"
+                },
+                new PluginPageInfo
+                {
+                    Name = "playback_reporting.css",
+                    EmbeddedResourcePath = GetType().Namespace + ".Pages.playback_reporting.css"
                 },
                 new PluginPageInfo
                 {
