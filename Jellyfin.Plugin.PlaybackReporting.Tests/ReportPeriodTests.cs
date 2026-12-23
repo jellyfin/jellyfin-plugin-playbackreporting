@@ -147,6 +147,25 @@ public sealed class ReportPeriodTests : IDisposable
     }
 
     [Fact]
+    public void RemovalRequiresTheExactSelectedPlay()
+    {
+        var start = new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc);
+        Add(start);
+        var period = new ReportPeriod(1, start, 0, "UTC");
+        var row = Assert.Single(_repository.GetUsageForUser(period, _user, _types));
+        var rowId = long.Parse(row["RowId"], System.Globalization.CultureInfo.InvariantCulture);
+        var user = Guid.Parse(_user);
+        var item = Guid.Parse(row["Id"]);
+        var recorded = row["RecordedAt"];
+        Assert.False(_repository.RemovePlay(rowId, user, Guid.NewGuid(), recorded));
+        Assert.False(_repository.RemovePlay(rowId, Guid.NewGuid(), item, recorded));
+        Assert.False(_repository.RemovePlay(rowId, user, item, "another time"));
+        Assert.True(_repository.RemovePlay(rowId, user, item, recorded));
+        Assert.False(_repository.RemovePlay(rowId, user, item, recorded));
+        Assert.Empty(_repository.GetUserReport(period));
+    }
+
+    [Fact]
     public void InvalidDatesAndUnknownBreakdownsAreRejected()
     {
         var config = Substitute.For<IServerConfigurationManager>();

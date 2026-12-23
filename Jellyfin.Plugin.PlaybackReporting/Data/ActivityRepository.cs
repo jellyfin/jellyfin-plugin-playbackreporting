@@ -394,6 +394,23 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
             }
         }
 
+        public bool RemovePlay(long rowId, Guid userId, Guid itemId, string recordedAt)
+        {
+            // SQLite can reuse a rowid after pruning. A stale card must not
+            // remove a newer play, even for the same user and title.
+            const string sql = """
+                DELETE FROM PlaybackActivity
+                WHERE rowid = ? AND UserId = ? AND ItemId = ? AND DateCreated = ?
+                  AND UserId NOT IN (SELECT UserId FROM UserList)
+                """;
+            using (WriteLock.Write())
+            {
+                using var connection = CreateConnection();
+                connection.Execute(sql, rowId, userId.ToString("N"), itemId.ToString("N"), recordedAt);
+                return connection.Changes == 1;
+            }
+        }
+
         private static string TypeParameters(int count)
             => string.Join(",", Enumerable.Range(0, count).Select(i => $"@type{i}"));
 
@@ -427,6 +444,7 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
                     var time = row[0].ReadDateTime();
                     Dictionary<string, string> item = new Dictionary<string, string>
                     {
+                        ["RecordedAt"] = row[0].ToString(),
                         ["Time"] = period.ToReportTime(time).ToString("h:mm tt", CultureInfo.InvariantCulture),
                         ["Id"] = row[1].ToString(),
                         ["Type"] = row[2].ToString(),

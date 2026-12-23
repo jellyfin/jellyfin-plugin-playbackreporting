@@ -247,6 +247,7 @@ namespace Jellyfin.Plugin.PlaybackReporting.Api
                 Dictionary<string, object> item_info = new Dictionary<string, object>
                 {
                     ["Time"] = item_data["Time"],
+                    ["RecordedAt"] = item_data["RecordedAt"],
                     ["Id"] = item_data["Id"],
                     ["Name"] = item_data["ItemName"],
                     ["Type"] = item_data["Type"],
@@ -261,6 +262,21 @@ namespace Jellyfin.Plugin.PlaybackReporting.Api
             }
 
             return Ok(user_activity);
+        }
+
+        /// <summary>
+        /// Removes a specific play from the reporting database, not the media library.
+        /// </summary>
+        [HttpDelete("plays/{rowId:long}")]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        public ActionResult RemovePlay(
+            [FromRoute, Range(1, long.MaxValue)] long rowId,
+            [FromQuery] Guid userId,
+            [FromQuery] Guid itemId,
+            [FromQuery, Required, MaxLength(48)] string recordedAt)
+        {
+            return _repository.RemovePlay(rowId, userId, itemId, recordedAt) ? NoContent() : NotFound();
         }
 
         /// <summary>

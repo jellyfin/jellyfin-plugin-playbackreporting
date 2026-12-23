@@ -39,6 +39,7 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
         void DeleteOldData(DateTime? del_before);
         void AddPlaybackAction(PlaybackInfo play_info);
         void UpdatePlaybackAction(PlaybackInfo play_info);
+        bool RemovePlay(long rowId, Guid userId, Guid itemId, string recordedAt);
         List<Dictionary<string, string>> GetUsageForUser(ReportPeriod period, string user_id, string[] filter);
         Dictionary<String, Dictionary<string, int>> GetUsageForDays(ReportPeriod period, string[] types, string? data_type);
         SortedDictionary<string, int> GetHourlyUsageReport(ReportPeriod period, string[] types);
