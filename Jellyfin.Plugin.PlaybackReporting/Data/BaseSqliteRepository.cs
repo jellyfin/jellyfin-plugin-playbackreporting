@@ -51,7 +51,7 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
 
         private static bool _versionLogged;
 
-        private string? _defaultWal;
+        private static readonly HashSet<string> LoggedJournalModes = new(StringComparer.Ordinal);
         protected ManagedConnection? _connection;
 
         protected virtual bool EnableSingleConnection
@@ -106,11 +106,19 @@ namespace Jellyfin.Plugin.PlaybackReporting.Data
 
                 try
                 {
-                    if (string.IsNullOrWhiteSpace(_defaultWal))
+                    if (DbFilePath is not null)
                     {
-                        _defaultWal = db.Query("PRAGMA journal_mode").SelectScalarString().First();
+                        bool shouldLog;
+                        lock (LoggedJournalModes)
+                        {
+                            shouldLog = LoggedJournalModes.Add(DbFilePath);
+                        }
 
-                        Logger.LogInformation("Default journal_mode for {0} is {1}", DbFilePath, _defaultWal);
+                        if (shouldLog)
+                        {
+                            var defaultWal = db.Query("PRAGMA journal_mode").SelectScalarString().First();
+                            Logger.LogInformation("Default journal_mode for {0} is {1}", DbFilePath, defaultWal);
+                        }
                     }
 
                     var queries = new List<string>
